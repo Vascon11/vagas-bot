@@ -21,7 +21,7 @@ from hermes.discord import post_card
 from hermes.filters import FilterRules, explain_level, has_tech_signal, prefilter
 from hermes.models import JobPosting
 from hermes.scoring import FatalScoringError, make_scorer  # os SDKs só carregam se usados
-from hermes.search import load_queries, load_rules, load_threads, run_searches
+from hermes.search import load_areas, load_queries, load_rules, load_threads, run_searches
 from hermes.sources.ciadeestagios import CiaDeEstagiosSource
 from hermes.sources.gupy import GupySource
 from hermes.sources.jobspy_source import JobSpySource
@@ -110,9 +110,65 @@ def make_level_llm(settings: Settings) -> LevelLLM | None:
                     settings.llm_provider)
         return None
     scorer = make_scorer(settings.llm_provider, settings.llm_api_key, settings.model, "",
-                         settings.llm_fallback_model or None)
+                         settings.llm_fallback_model or None, settings.cloudflare_account_id)
     zone = ZoneInfo(settings.timezone)
     return LevelLLM(scorer, settings.level_llm_per_day, lambda: datetime.now(zone).date())
+
+
+class ScoreLLM:
+    """Nota de 0 a 100 de cada vaga contra o profile.md, com teto de vagas por dia.
+
+    A nota fica guardada até o fim do dia, para a vaga que falhou no Discord não
+    ser paga de novo. Sem nota (teto, erro, cota), a vaga é postada do mesmo jeito.
+    """
+
+    def __init__(self, scorer, per_day: int, today, areas: dict[str, str] | None = None):
+        self._scorer = scorer
+        self._per_day = per_day
+        self._today = today
+        self._areas = areas or {}
+        self._day: date | None = None
+        self._used = 0
+        self._known: dict[str, int | dict[str, int]] = {}
+
+    async def score(self, p: JobPosting) -> int | dict[str, int] | None:
+        """Com áreas, {área: nota}; sem elas, a nota única contra o profile.md."""
+        if (day := self._today()) != self._day:
+            self._day, self._used, self._known = day, 0, {}
+        if p.dedup_key in self._known or self._used >= self._per_day:
+            return self._known.get(p.dedup_key)
+        self._used += 1
+        row = {"title": p.title, "company": p.company, "location": p.location,
+               "source": p.source, "description": p.description}
+        try:
+            if self._areas:
+                got = await asyncio.to_thread(self._scorer.areas, row, self._areas)
+            else:
+                got = (await asyncio.to_thread(self._scorer.score, row, [])).score
+        except FatalScoringError as exc:
+            self._used = self._per_day
+            log.warning("nota desligada até amanhã: %s", exc)
+            return None
+        except Exception as exc:
+            log.warning("nota falhou (%s): vaga vai sem nota", type(exc).__name__)
+            return None
+        self._known[p.dedup_key] = got
+        return got
+
+
+def make_score_llm(settings: Settings) -> ScoreLLM | None:
+    if settings.score_per_day <= 0:
+        return None
+    areas = load_areas(settings.searches_file)
+    if not (settings.llm_api_key and (areas or settings.profile_file.exists())):
+        log.warning("HERMES_SCORE_PER_DAY ligado, mas falta a chave ou as áreas/profile.md: sem nota")
+        return None
+    profile = "" if areas else settings.profile_file.read_text(encoding="utf-8")
+    scorer = make_scorer(settings.llm_provider, settings.llm_api_key, settings.model,
+                         profile,
+                         settings.llm_fallback_model or None, settings.cloudflare_account_id)
+    zone = ZoneInfo(settings.timezone)
+    return ScoreLLM(scorer, settings.score_per_day, lambda: datetime.now(zone).date(), areas)
 
 
 def to_post(found: list[JobPosting], rules: FilterRules, seen: Seen) -> list[JobPosting]:
@@ -142,7 +198,7 @@ def thread_for(level: str | None, threads: dict[str, str]) -> str | None:
 
 
 async def cycle(settings: Settings, seen: Seen, post=post_card, sources=None,
-                llm: LevelLLM | None = None) -> int:
+                llm: LevelLLM | None = None, scores: ScoreLLM | None = None) -> int:
     """Uma rodada. Devolve quantas vagas foram postadas."""
     queries = load_queries(settings.searches_file)
     rules = load_rules(settings.searches_file)
@@ -161,7 +217,11 @@ async def cycle(settings: Settings, seen: Seen, post=post_card, sources=None,
     for p in pending:
         level, why = levels[p.dedup_key]
         # Falha (Discord fora, 4xx) não marca como vista: tenta de novo na próxima rodada.
-        if await post(settings.discord_webhook_url, as_row(p, level, why),
+        row = as_row(p, level, why)
+        if scores:
+            got = await scores.score(p)
+            row["areas" if isinstance(got, dict) else "score"] = got
+        if await post(settings.discord_webhook_url, row,
                       thread_id=thread_for(level, threads)):
             seen.add(p.dedup_key)
             posted += 1
@@ -183,11 +243,12 @@ async def _heartbeat(settings: Settings) -> None:
 async def run_forever(settings: Settings) -> None:
     seen = Seen(settings.remember_days)
     llm = make_level_llm(settings)
+    scores = make_score_llm(settings)
     beat = asyncio.create_task(_heartbeat(settings))
     try:
         while True:
             try:
-                await cycle(settings, seen, llm=llm)
+                await cycle(settings, seen, llm=llm, scores=scores)
             except Exception:
                 log.exception("ciclo do canal falhou")
             await asyncio.sleep(settings.search_every_hours * 3600)

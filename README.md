@@ -59,6 +59,21 @@ nível sem thread, vai para `outros`. O rodapé do card mostra o nível e de ond
 - `tests/test_phase2.py` e `tests/test_canal.py`: os testes. Rode `.venv/bin/pytest`
   antes de mandar PR.
 
+## Nota por área
+
+Cada card pode trazer uma nota de 0 a 100 por área (`Dados 90 · Dev 10`), dada por IA
+no Cloudflare Workers AI. Os perfis ficam em `areas:` no `searches.yaml`: mude o texto
+para ajustar a nota. Sem essa seção, sai uma nota única contra o `profile.md`.
+
+Liga com estas variáveis no `.env`:
+
+    HERMES_LLM_PROVIDER=workers
+    CLOUDFLARE_ACCOUNT_ID=...
+    CLOUDFLARE_API_TOKEN=...
+    HERMES_SCORE_PER_DAY=60   # vagas com nota por dia; 0 desliga
+
+Se a IA falhar ou a cota acabar, a vaga é postada sem nota.
+
 ## Modo bot (antigo, com banco)
 
 `python -m hermes bot` é a versão anterior: guarda as vagas em SQLite, dá nota de 0 a 100

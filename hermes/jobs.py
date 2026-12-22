@@ -44,6 +44,7 @@ def make_scorer_from(settings: Settings):
         settings.model,
         settings.profile_file.read_text(encoding="utf-8"),
         settings.llm_fallback_model or None,
+        settings.cloudflare_account_id,
     )
 
 

@@ -5,7 +5,8 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Modelos baratos com saída estruturada, conferidos na conta em 29/09/2026.
-DEFAULT_MODELS = {"openai": "gpt-5.4-mini", "gemini": "gemini-3.8-flash"}
+DEFAULT_MODELS = {"openai": "gpt-5.4-mini", "gemini": "gemini-3.8-flash",
+                  "workers": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"}
 
 
 class Settings(BaseSettings):
@@ -23,7 +24,7 @@ class Settings(BaseSettings):
     # False desliga a nota: toda vaga que passa no pré-filtro de título vira card.
     llm_enabled: bool = True
     # Quem dá a nota. As chaves ficam sem prefixo: são os nomes que os SDKs usam.
-    llm_provider: Literal["openai", "gemini"] = "gemini"
+    llm_provider: Literal["openai", "gemini", "workers"] = "gemini"
     llm_model: str | None = None  # vazio = o padrão do provedor, abaixo
     # Usado quando o modelo principal responde 503 (só Gemini). Vazio desliga.
     llm_fallback_model: str | None = "gemini-3.5-flash-lite"
@@ -33,6 +34,12 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(
         default=None,
         validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY", "HERMES_GEMINI_API_KEY"),
+    )
+    cloudflare_account_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("CLOUDFLARE_ACCOUNT_ID")
+    )
+    cloudflare_api_token: str | None = Field(
+        default=None, validation_alias=AliasChoices("CLOUDFLARE_API_TOKEN")
     )
     score_min: int = 60
 
@@ -71,12 +78,17 @@ class Settings(BaseSettings):
     # acham o nível (as outras vão para "outros"). 0 desliga. Usa o provedor, o modelo
     # e a chave de cima; independe de llm_enabled, que é da nota do modo bot.
     level_llm_per_day: int = 0
+    # Modo canal: quantas vagas por dia ganham nota de 0 a 100 contra o profile.md.
+    # No card vai só o número (o canal é aberto). 0 desliga. No plano grátis do
+    # Workers AI cabem, por estimativa, umas 80 por dia com o modelo padrão.
+    score_per_day: int = 0
     digest_hour: int = 8  # resumo diário e varredura dos 90 dias
     timezone: str = "America/Sao_Paulo"
 
     @property
     def llm_api_key(self) -> str | None:
-        return {"openai": self.openai_api_key, "gemini": self.gemini_api_key}[self.llm_provider]
+        return {"openai": self.openai_api_key, "gemini": self.gemini_api_key,
+                "workers": self.cloudflare_api_token}[self.llm_provider]
 
     @property
     def model(self) -> str:

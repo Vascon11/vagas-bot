@@ -29,6 +29,10 @@ def card_embed(row) -> dict:
             f"\n**Nota {row['score']}** · {s['recomendacao'].replace('_', ' ')} · "
             f"{s['nivel_detectado']} · {s['modelo_trabalho']}"
         )
+    elif "areas" in row.keys():
+        lines.append("\n" + " · ".join(f"**{a} {n}**" for a, n in row["areas"].items()))
+    elif row["score"] is not None:  # modo canal: só o número
+        lines.append(f"\n**Nota {row['score']}**")
     # No modo canal a vaga não tem id (nada é guardado), mas tem o nível e de onde ele
     # veio, para o grupo ver quando a classificação erra. A linha do banco não tem nível.
     footer = [f"#{row['id']}"] if row["id"] else []

@@ -40,6 +40,11 @@ def load_rules(path: Path) -> FilterRules:
     return FilterRules.from_dict(_load(path).get("filtros"))
 
 
+def load_areas(path: Path) -> dict[str, str]:
+    """Área -> descrição do perfil, para a nota por área."""
+    return {name: str(text).strip() for name, text in (_load(path).get("areas") or {}).items()}
+
+
 def load_threads(path: Path) -> dict[str, str]:
     """Nível -> ID da thread do Discord. ID vazio conta como thread não configurada."""
     threads = (_load(path).get("discord") or {}).get("threads") or {}

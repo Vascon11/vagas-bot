@@ -10,7 +10,7 @@ import html
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 MAX_DESCRIPTION = 6000  # caracteres; descrição maior é quase sempre benefício e boilerplate
 
@@ -93,6 +93,26 @@ class LevelBatch(BaseModel):
     vagas: list[LevelGuess]
 
 
+AREA_INSTRUCTIONS = """\
+Você avalia uma vaga para um grupo de amigos que procura emprego em tecnologia.
+Dê uma nota de 0 a 100 para cada área abaixo: o quanto a vaga combina com as
+atividades e as ferramentas daquele perfil.
+- 80+: o trabalho do dia a dia é dessa área.
+- 50-79: tem bastante dessa área, mas não é o centro da vaga.
+- abaixo de 50: pouco ou nada a ver. Vaga que não é de tecnologia fica abaixo de 20.
+Julgue pelo texto da vaga, não só pelo título. Não baixe a nota por nível
+(estágio, júnior, pleno) nem por local: isso o grupo vê no card.
+
+ÁREAS:
+{areas}
+"""
+
+
+def area_schema(areas: dict[str, str]) -> type[BaseModel]:
+    """Um campo inteiro de 0 a 100 por área configurada."""
+    return create_model("AreaScores", **{name: (int, Field(ge=0, le=100)) for name in areas})
+
+
 def format_job(row) -> str:
     desc = (row["description"] or "(sem descrição)")[:MAX_DESCRIPTION]
     return (
@@ -123,6 +143,12 @@ class Scorer:
             profile=self._profile, examples=format_examples(decisions)
         )
         return self.ask(instructions, format_job(row), Score)
+
+    def areas(self, row, areas: dict[str, str]) -> dict[str, int]:
+        instructions = AREA_INSTRUCTIONS.format(
+            areas="\n".join(f"- {name}: {text}" for name, text in areas.items())
+        )
+        return self.ask(instructions, format_job(row), area_schema(areas)).model_dump()
 
     def levels(self, jobs: list[tuple[str, str | None]]) -> list[str | None]:
         """O nível de cada (título, descrição), numa chamada só. None = indefinido."""
@@ -213,9 +239,48 @@ class GeminiScorer(Scorer):
         return isinstance(exc, errors.ClientError) and getattr(exc, "code", None) in (401, 403, 429)
 
 
+class WorkersScorer(Scorer):
+    """Cloudflare Workers AI pela API REST, com saída em JSON (`response_format`)."""
+
+    def _generate(self, instructions, text, schema):
+        resp = self._client.post(self._model, json={
+            "messages": [{"role": "system", "content": instructions},
+                         {"role": "user", "content": text}],
+            "response_format": {"type": "json_schema", "json_schema": schema.model_json_schema()},
+            "max_tokens": 800,
+            "temperature": 0,
+        })
+        resp.raise_for_status()
+        result = resp.json()["result"]
+        found = result.get("response")
+        if found is None:
+            found = result["choices"][0]["message"]["content"]
+        if isinstance(found, str):
+            return schema.model_validate_json(found)
+        return schema.model_validate(found)
+
+    def _is_fatal(self, exc):
+        import httpx
+
+        # token inválido, sem permissão ou cota do dia esgotada
+        return (isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code in (401, 403, 429))
+
+
 def make_scorer(
-    provider: str, api_key: str, model: str, profile: str, fallback: str | None = None
+    provider: str, api_key: str, model: str, profile: str, fallback: str | None = None,
+    account_id: str | None = None,
 ) -> Scorer:
+    if provider == "workers":
+        import httpx
+
+        if not account_id:
+            raise ValueError("falta CLOUDFLARE_ACCOUNT_ID")
+        client = httpx.Client(
+            base_url=f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/",
+            headers={"Authorization": f"Bearer {api_key}"}, timeout=120,
+        )
+        return WorkersScorer(client, model, profile)
     if provider == "openai":
         from openai import OpenAI
 

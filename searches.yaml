@@ -91,6 +91,19 @@ filtros:
   exigir_ti_nas_fontes:
     - linkedin
 
+# Nota por área no card (modo canal, com HERMES_SCORE_PER_DAY > 0): a IA dá uma nota
+# de 0 a 100 para cada perfil abaixo, numa chamada só. Mude o texto à vontade. Sem
+# esta seção, a nota volta a ser uma só, contra o profile.md.
+areas:
+  Dados: >
+    Análise, engenharia e ciência de dados, BI e automação de fluxos. Sabem SQL,
+    Python, planilhas, Power BI ou similar, ETL e ferramentas de automação (n8n,
+    Make, RPA).
+  Dev: >
+    Desenvolvimento de software (back-end, front-end e full stack) com stacks comuns
+    no mercado: JavaScript e TypeScript, React, Node, Java, C# e .NET, Python, PHP,
+    SQL e Git.
+
 # Modo canal: em qual thread do Discord cai cada nível. As threads precisam ser do
 # canal do webhook. ID = botão direito na thread > Copiar ID (modo desenvolvedor).
 # Níveis: estagio, aprendiz, trainee, junior, pleno, senior. Vaga sem nível

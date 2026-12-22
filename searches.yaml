@@ -84,6 +84,12 @@ filtros:
     - talent_pool
     - director
     - executive
+  # Fontes em que a vaga precisa mostrar sinal de tecnologia (termo no título, ou
+  # termos técnicos fortes na descrição; hermes/filters.py, has_tech_signal). O LinkedIn
+  # devolve qualquer área para "estágio" (administração, vendas, tradução…). A Gupy e a
+  # Companhia de Estágios já filtram por tecnologia na busca, então ficam de fora.
+  exigir_ti_nas_fontes:
+    - linkedin
 
 # Modo canal: em qual thread do Discord cai cada nível. As threads precisam ser do
 # canal do webhook. ID = botão direito na thread > Copiar ID (modo desenvolvedor).

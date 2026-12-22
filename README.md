@@ -34,6 +34,11 @@ Sem LLM, quem decide o que vira card é só o pré-filtro:
   peso por termo, leitura da descrição etc.). A vaga inteira (com `description`) está no
   `JobPosting`, em `hermes/models.py`.
 - `hermes/canal.py`: `to_post()` é onde o pré-filtro é aplicado no modo canal.
+- Vaga de outra área vinda do LinkedIn (administração, vendas, tradução…):
+  `exigir_ti_nas_fontes` no `searches.yaml` liga a checagem `has_tech_signal()`
+  (`hermes/filters.py`) nas fontes listadas. A vaga passa se o título tem um termo de
+  tecnologia (`TITLE_TECH`) ou se a descrição traz pelo menos 2 termos técnicos fortes
+  (`DESC_TECH`). Termo faltando ou sobrando é só editar essas listas.
 
 ## Threads por nível
 

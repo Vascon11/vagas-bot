@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from hermes.config import Settings
 from hermes.discord import post_card
-from hermes.filters import FilterRules, explain_level, prefilter
+from hermes.filters import FilterRules, explain_level, has_tech_signal, prefilter
 from hermes.models import JobPosting
 from hermes.scoring import FatalScoringError, make_scorer  # os SDKs só carregam se usados
 from hermes.search import load_queries, load_rules, load_threads, run_searches
@@ -116,8 +116,17 @@ def make_level_llm(settings: Settings) -> LevelLLM | None:
 
 
 def to_post(found: list[JobPosting], rules: FilterRules, seen: Seen) -> list[JobPosting]:
-    """As vagas da rodada que passam no pré-filtro e ainda não foram postadas."""
-    return [p for p in found if p.dedup_key not in seen and prefilter(p.title, p.level, rules) is None]
+    """As vagas da rodada que passam no pré-filtro e ainda não foram postadas.
+
+    Nas fontes de `exigir_ti_nas_fontes` (o LinkedIn), a vaga também precisa mostrar
+    um sinal de tecnologia: o "estágio" dele traz administração, vendas, tradução…
+    """
+    return [
+        p for p in found
+        if p.dedup_key not in seen
+        and prefilter(p.title, p.level, rules) is None
+        and (not rules.needs_tech_signal(p.source) or has_tech_signal(p.title, p.description))
+    ]
 
 
 def as_row(p: JobPosting, level: str | None = None, why: str | None = None) -> dict:

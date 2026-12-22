@@ -2,12 +2,13 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from hermes import canal
 from hermes.canal import LevelLLM, Seen, as_row, cycle, thread_for, to_post
 from hermes.config import Settings
 from hermes.discord import card_embed, post_card
-from hermes.filters import FilterRules, classify_level, explain_level, prefilter
+from hermes.filters import FilterRules, classify_level, explain_level, has_tech_signal, prefilter
 from hermes.models import JobPosting
 from hermes.scoring import (EXCERPT, FatalScoringError, LevelBatch, LevelGuess, Scorer,
                             requirements_excerpt)
@@ -323,3 +324,53 @@ def test_cycle_asks_the_llm_only_for_jobs_the_rules_could_not_place(tmp_path, mo
     assert sent == {"Estágio Dev": ("11", "Estágio pelo título"),
                     "Analista de TI": ("33", "Pleno pela IA"),
                     "Analista de BI": ("99", "nível não identificado")}
+
+
+# --- sinal de tecnologia (LinkedIn) -------------------------------------------
+# Os títulos são cards reais do canal em 01-02/11/2026.
+
+@pytest.mark.parametrize("title", [
+    "Estágio em Desenvolvimento de Software",
+    "Estágio T.I | Holding",
+    "Desenvolvedor assistente",
+    "Cientista de Dados Junior | Junior Data Scientist",
+    "Analista DevOps",
+    "TECNICO DE ENGENHARIA DE QUALIDADE DE SOFTWARE - Híbrido",
+    "Estágio em Engenharia de Análise de Dados",
+])
+def test_has_tech_signal_keeps_tech_titles(title):
+    assert has_tech_signal(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Estágio Pós Vendas",
+    "Estágio em Tecnólogo Administração - São Paulo - Canal de Vagas",
+    "Translation Project Coordinator Intern",
+    "Técnico Instalador de Internet",
+    "Assistente Operacional | São Paulo - SP",
+    "Quadripoli BTG Pactual | Janeiro/2027",
+])
+def test_has_tech_signal_drops_other_areas(title):
+    assert not has_tech_signal(title)
+
+
+def test_has_tech_signal_description_needs_two_strong_terms():
+    repair = "Reparo de celulares, troca de telas e suporte ao cliente. Pacote Office e dados cadastrais."
+    one_mention = "Atendimento ao cliente. Conhecimento em API é um diferencial."
+    dev = "Atuar com Python e SQL em bases de dados, versionando o código no Git."
+    assert not has_tech_signal("Estágio Técnico (19837/19950)", repair)
+    assert not has_tech_signal("Estágio Técnico", one_mention)
+    assert has_tech_signal("Estágio Técnico", dev)  # título genérico, descrição técnica
+
+
+def test_to_post_requires_tech_signal_only_in_configured_sources():
+    rules = FilterRules.from_dict({"exigir_ti_nas_fontes": ["linkedin"]})
+    mk = lambda source, title: JobPosting(source=source, external_id=title, title=title,
+                                          company="Acme", url="https://x/1")
+    found = [mk("linkedin", "Estágio Pós Vendas"), mk("linkedin", "Estágio em Dados"),
+             mk("gupy", "Estágio Qualquer Área")]
+    kept = [p.title for p in to_post(found, rules, Seen(days=7))]
+    # Gupy já filtra por tecnologia na busca; o LinkedIn não.
+    assert kept == ["Estágio em Dados", "Estágio Qualquer Área"]
+    # Sem a opção ligada, nada muda.
+    assert len(to_post(found, FilterRules(), Seen(days=7))) == 3

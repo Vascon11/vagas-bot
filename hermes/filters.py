@@ -19,6 +19,10 @@ class FilterRules:
     # como palavra inteira: "sr" pega "Dev Sr" mas não "Srta".
     exclude_title: tuple[str, ...] = ()
     exclude_levels: tuple[str, ...] = ()
+    # Fontes em que a vaga precisa mostrar um sinal de tecnologia (ver `has_tech_signal`).
+    # O LinkedIn devolve qualquer área para "estágio"; a Gupy e a Companhia de Estágios
+    # já filtram por tecnologia na própria busca, então ficam de fora.
+    tech_sources: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "FilterRules":
@@ -26,7 +30,11 @@ class FilterRules:
         return cls(
             exclude_title=tuple(data.get("excluir_no_titulo", ())),
             exclude_levels=tuple(data.get("excluir_niveis", ())),
+            tech_sources=tuple(data.get("exigir_ti_nas_fontes", ())),
         )
+
+    def needs_tech_signal(self, source: str) -> bool:
+        return source in self.tech_sources
 
     def __post_init__(self):
         terms = [re.escape(normalize(t)) for t in self.exclude_title if normalize(t)]
@@ -51,13 +59,49 @@ def prefilter(title: str, level: str | None, rules: FilterRules) -> str | None:
     return None
 
 
+def _words(*terms: str) -> re.Pattern:
+    return re.compile(rf"\b({'|'.join(terms)})\b")
+
+
+# --- sinal de tecnologia -----------------------------------------------------
+# Sem IA: palavras inteiras, comparadas depois do normalize ("T.I." vira "t i").
+# No título basta um termo. Na descrição termos genéricos como "dados" ou "sistemas"
+# aparecem em qualquer vaga (LGPD, "sistema de ponto"), então lá só valem termos
+# técnicos fortes, e pelo menos DESC_TECH_MIN diferentes, para não passar por uma
+# menção solta a "API" ou "Excel".
+TITLE_TECH = _words(
+    "desenvolvedor", "desenvolvedora", "desenvolvimento", "developer", "development", "dev",
+    "software", "programador", "programadora", "programacao", "devops", "sre", "qa",
+    "backend", "back end", "frontend", "front end", "full stack", "fullstack", "mobile",
+    "dados", "data", "analytics", "bi", "ti", "t i", "informatica", "tecnologia",
+    "technology", "tech", "ia", "ai", "inteligencia artificial", "machine learning",
+    "cloud", "nuvem", "seguranca da informacao", "ciberseguranca", "cybersecurity",
+    "infraestrutura", "sistemas", "automacao", "rpa", "robotica", "python", "java",
+    "javascript", "react", "node", "dotnet", "engenharia de software", "testes",
+)
+DESC_TECH = (
+    "software", "programacao", "linguagem de programacao", "python", "java", "javascript",
+    "typescript", "sql", "react", "devops", "cloud", "machine learning", "backend",
+    "back end", "frontend", "front end", "full stack", "banco de dados", "git", "api",
+    "docker", "kubernetes", "dotnet", "desenvolvimento de software", "ci cd",
+)
+DESC_TECH_RE = [_words(t) for t in DESC_TECH]
+DESC_TECH_MIN = 2
+
+
+def has_tech_signal(title: str, description: str | None = None) -> bool:
+    """A vaga parece de tecnologia? Termo no título, ou termos técnicos fortes na descrição."""
+    if TITLE_TECH.search(normalize(title)):
+        return True
+    if not description:
+        return False
+    text = normalize(html.unescape(description))
+    return sum(1 for pattern in DESC_TECH_RE if pattern.search(text)) >= DESC_TECH_MIN
+
+
 # --- nível da vaga -----------------------------------------------------------
 # Tudo comparado depois do normalize (sem acento, minúsculo, pontuação vira espaço)
 # e como palavra inteira. Em cada lista, o primeiro nível que bater ganha.
-
-
-def _words(*terms: str) -> re.Pattern:
-    return re.compile(rf"\b({'|'.join(terms)})\b")
 
 
 # No título. "pl" não pega "PL/SQL".
